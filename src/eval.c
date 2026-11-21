@@ -1389,8 +1389,14 @@ get_lval_dict_item(
     }
 
     if (lp->ll_valtype != NULL)
+    {
 	// use the type of the member
 	lp->ll_valtype = lp->ll_valtype->tt_member;
+	// If the LHS member type is not known (VAR_ANY), then get it from
+	// the type of the dict
+	if (lp->ll_valtype == NULL && lp->ll_dict->dv_type != NULL)
+	    lp->ll_valtype = lp->ll_dict->dv_type->tt_member;
+    }
 
     if (lp->ll_di == NULL)
     {
@@ -2496,6 +2502,18 @@ set_var_lval(
 	    return;
 	}
 
+	// The dict can have a type that is not the declared type of the
+	// variable, e.g. a dict<number> created in Vim9 script and changed
+	// in a legacy function or through g:.
+	if (lp->ll_dict != NULL && lp->ll_dict->dv_type != NULL
+		&& lp->ll_dict->dv_type->tt_member != NULL
+		&& check_typval_arg_type(lp->ll_dict->dv_type->tt_member,
+						      rettv, NULL, 0) == FAIL)
+	{
+	    lp->ll_name_end = NULL;
+	    return;
+	}
+
 	// If the lval is a List and the type of the list is not yet set,
 	// then set the item type from the declared type of the variable.
 	if (in_vim9script() && rettv->v_type == VAR_LIST
@@ -2532,6 +2550,16 @@ set_var_lval(
 	}
 	else if (op != NULL && *op != '=')
 	{
+	    // The result of ".." is a string, an item of another type, e.g.
+	    // a number in a dict<number>, cannot hold it.
+	    if (*op == '.' && lp->ll_valtype != NULL
+		    && lp->ll_valtype->tt_type != VAR_STRING
+		    && lp->ll_valtype->tt_type != VAR_ANY
+		    && lp->ll_valtype->tt_type != VAR_UNKNOWN)
+	    {
+		emsg(_(e_can_only_concatenate_to_string));
+		return;
+	    }
 	    tv_op(lp->ll_tv, rettv, op);
 	    return;
 	}
@@ -4319,7 +4347,7 @@ eval4(char_u **arg, typval_T *rettv, evalarg_T *evalarg)
 	    ic = FALSE;
 	    ++len;
 	}
-	// nothing appended: use 'ignorecase' if not in Vim script
+	// nothing appended: use 'ignorecase' if not in Vim9 script
 	else
 	    ic = vim9script ? FALSE : p_ic;
 

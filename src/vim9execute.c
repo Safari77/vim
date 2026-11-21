@@ -109,6 +109,8 @@ static garray_T profile_info_ga = {0, 0, sizeof(profinfo_T), 20, NULL};
 #define EXEC_OK		1
 #define EXEC_DONE	2
 
+static void may_restore_cmdmod(funclocal_T *funclocal);
+
     void
 to_string_error(vartype_T vartype)
 {
@@ -1291,6 +1293,10 @@ func_return(ectx_T *ectx)
     }
 #endif
 
+    // A command modifier of this function may still be active, e.g. when
+    // leaving it because of an exception. Undo it first.
+    may_restore_cmdmod(&ectx->ec_funclocal);
+
     if (dfunc->df_defer_var_idx > 0)
 	invoke_defer_funcs(ectx);
 
@@ -2373,6 +2379,25 @@ storeindex_check_list_member_type(
 }
 
 /*
+ * Do a runtime check of the RHS value against the LHS Dict member type.
+ * This is used by the STOREINDEX instruction to perform a type check
+ * at runtime if compile time type check cannot be performed (VAR_ANY).
+ * Returns FAIL if there is a type mismatch.
+ */
+    static int
+storeindex_check_dict_member_type(
+    dict_T	*lhs_dict,
+    typval_T	*rhs_tv,
+    ectx_T	*ectx)
+{
+    if (lhs_dict->dv_type == NULL || lhs_dict->dv_type->tt_member == NULL)
+	return OK;
+
+    return check_typval_type(lhs_dict->dv_type->tt_member, rhs_tv,
+			     ectx->ec_where);
+}
+
+/*
  * Store a value in a list, dict, blob or object variable.
  * Returns OK, FAIL or NOTDONE (uncatchable error).
  */
@@ -2532,6 +2557,12 @@ execute_storeindex(isn_T *iptr, ectx_T *ectx)
 	    }
 	    if (key == NULL)
 		key = (char_u *)"";
+
+	    // Do a runtime type check for VAR_ANY
+	    if (check_rhs_type &&
+		    storeindex_check_dict_member_type(dict, tv, ectx) == FAIL)
+		return FAIL;
+
 	    di = dict_find(dict, key, -1);
 	    if (di != NULL)
 	    {
@@ -2658,7 +2689,7 @@ execute_storerange(isn_T *iptr, ectx_T *ectx)
     {
 	long	    n1;
 	long	    n2;
-	listitem_T  *li1;
+	listitem_T  *li1 = NULL;
 
 	n1 = (long)tv_get_number_chk(tv_idx1, NULL);
 	if (tv_idx2->v_type == VAR_SPECIAL
@@ -2667,7 +2698,13 @@ execute_storerange(isn_T *iptr, ectx_T *ectx)
 	else
 	    n2 = (long)tv_get_number_chk(tv_idx2, NULL);
 
-	li1 = check_range_index_one(tv_dest->vval.v_list, &n1, TRUE, FALSE);
+	if (tv_dest->vval.v_list == NULL)
+	    emsg(_(e_list_not_set));
+	else if (tv->v_type != VAR_LIST || tv->vval.v_list == NULL)
+	    emsg(_(e_slice_requires_list_or_blob_value));
+	else
+	    li1 = check_range_index_one(tv_dest->vval.v_list, &n1, TRUE,
+									FALSE);
 	if (li1 == NULL)
 	    status = FAIL;
 	else
@@ -2778,8 +2815,8 @@ execute_unletindex(isn_T *iptr, ectx_T *ectx)
 			|| var_check_ro(di->di_flags,
 						  NULL, FALSE))
 		    status = FAIL;
-		else
-		    dictitem_remove(d, di, "unlet");
+		else if (dictitem_remove(d, di, "unlet") == FAIL)
+		    status = FAIL;
 	    }
 	}
     }
@@ -5058,6 +5095,7 @@ exec_instructions(ectx_T *ectx)
 
 	    // :defer func(arg)
 	    case ISN_DEFER:
+		SOURCING_LNUM = iptr->isn_lnum;
 		if (defer_command(iptr->isn_arg.defer.defer_var_idx,
 			     iptr->isn_arg.defer.defer_argcount, ectx) == FAIL)
 		    goto on_error;

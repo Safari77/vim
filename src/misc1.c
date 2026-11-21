@@ -182,9 +182,11 @@ get_leader_len(
  *
  * When "flags" is not null, it is set to point to the flags describing the
  * recognized comment leader.
+ * When "skip_first" is true, ignore a leader with the 'f' flag, unless it is
+ * part of a three-piece comment.
  */
     int
-get_last_leader_offset(char_u *line, char_u **flags)
+get_last_leader_offset(char_u *line, char_u **flags, bool skip_first)
 {
     int		result = -1;
     int		i, j;
@@ -221,6 +223,10 @@ get_last_leader_offset(char_u *line, char_u **flags)
 		continue;
 	    *string++ = NUL;	// Isolate flags from string.
 	    com_leader = string;
+
+	    if (skip_first && vim_strchr(part_buf, COM_FIRST) != NULL
+			    && vim_strpbrk(part_buf, (char_u *)"sme") == NULL)
+		continue;
 
 	    /*
 	     * Line contents and string must match.
@@ -856,7 +862,7 @@ f_state(typval_T *argvars, typval_T *rettv)
 /*
  * Get a key stroke directly from the user.
  * Ignores mouse clicks and scrollbar events, except a click for the left
- * button (used at the more prompt).
+ * button (used at the more prompt).  Also ignores OSC notifications.
  * Doesn't use vgetc(), because it syncs undo and eats mapped characters.
  * Disadvantage: typeahead is ignored.
  * Translates the interrupt character for unix to ESC.
@@ -944,6 +950,7 @@ get_keystroke(void)
 	    n = TO_SPECIAL(buf[1], buf[2]);
 	    if (buf[1] == KS_MODIFIER
 		    || n == K_IGNORE
+		    || n == K_OSC
 		    || (is_mouse_key(n) && n != K_LEFTMOUSE)
 #ifdef FEAT_GUI
 		    || n == K_VER_SCROLLBAR
