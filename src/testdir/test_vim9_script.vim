@@ -4142,6 +4142,25 @@ def Test_for_loop_script_var()
   v9.CheckSourceSuccess(lines)
 enddef
 
+" At script level the loop variable does not get the type of the first item.
+" Compiled code trusted that type, which crashed.
+def Test_for_loop_var_type_script()
+  var lines =<< trim END
+    vim9script
+    var out: list<string>
+    for y in [10, 'b']
+      var Add = (): any => y * 2
+      try
+        out->add(string(Add()))
+      catch
+        out->add(matchstr(v:exception, 'E\d\+'))
+      endtry
+    endfor
+    assert_equal(['20', 'E1030'], out)
+  END
+  v9.CheckScriptSuccess(lines)
+enddef
+
 def Test_for_loop_unpack()
   var lines =<< trim END
       var result = []
@@ -6402,6 +6421,23 @@ def Test_defer_invalid_func_arg()
   v9.CheckScriptFailure(lines, 'E1001: Variable not found: a', 1)
 enddef
 
+" A deferred function cannot have more than 20 arguments.  Using a func
+" variable wrote past the end of an array (only detected with ASan or
+" valgrind).
+def Test_defer_too_many_args()
+  var lines =<< trim END
+    vim9script
+    def Target(...a: list<any>)
+    enddef
+    def Run()
+      var F: func = Target
+      defer F(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)
+    enddef
+    Run()
+  END
+  v9.CheckScriptFailure(lines, 'E740: Too many arguments for function F', 2)
+enddef
+
 " Test for using defer with a lambda funcref
 def Test_defer_lambda_funcref()
   var lines =<< trim END
@@ -6415,6 +6451,25 @@ def Test_defer_lambda_funcref()
     enddef
     Foo()
     assert_equal('called', lfr_result)
+  END
+  v9.CheckSourceSuccess(lines)
+enddef
+
+" Using defer with a partial made by function(), which has no function
+" pointer, crashed.
+def Test_defer_function_partial()
+  var lines =<< trim END
+      vim9script
+      def Target(...a: list<any>)
+        g:deferred_args = a
+      enddef
+      def Run()
+        var P = function(Target, [1])
+        defer P(2)
+      enddef
+      Run()
+      assert_equal([1, 2], g:deferred_args)
+      unlet g:deferred_args
   END
   v9.CheckSourceSuccess(lines)
 enddef
