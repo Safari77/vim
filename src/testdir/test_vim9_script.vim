@@ -3742,6 +3742,46 @@ def Test_for_loop_list_of_lists()
   v9.CheckDefAndScriptSuccess(lines)
 enddef
 
+" A closure created in a loop that is left by an exception keeps the variables
+" of its iteration.  Using freed memory was only detected with ASan.
+def Test_for_loop_closure_after_exception()
+  var lines =<< trim END
+    vim9script
+    def F()
+      for i in range(3)
+        var v = 'v' .. i
+        g:Clo = () => v
+        if i == 1
+          throw 'out'
+        endif
+      endfor
+    enddef
+    try
+      F()
+    catch /out/
+    endtry
+    assert_equal('v1', g:Clo())
+
+    def G(): list<func>
+      var fl: list<func>
+      try
+        for i in range(4)
+          var v = 'v' .. i
+          fl->add(() => v)
+          if i == 2
+            throw 'x'
+          endif
+        endfor
+      catch
+      endtry
+      return fl
+    enddef
+    assert_equal(['v0', 'v1', 'v2'], G()->mapnew((_, Fn) => Fn()))
+  END
+  v9.CheckScriptSuccess(lines)
+  unlet g:Clo
+enddef
+
 def Test_for_loop_with_closure()
   # using the loop variable in a closure results in the last used value
   var lines =<< trim END
@@ -4374,6 +4414,27 @@ def Test_while_loop()
   var s = ''
   while s == 'x' # {comment}
   endwhile
+enddef
+
+" A script-level loop with a closure that is left by an error keeps the
+" variables of each round.  The leak was only detected with ASan.
+def Test_for_loop_closure_script_error()
+  var lines =<< trim END
+    vim9script
+    var fl: list<func>
+    try
+      for y in [0, 1, 10]
+        var v = 'r' .. y
+        fl->add(() => v)
+        if y == 10
+          eval [][1]
+        endif
+      endfor
+    catch /E684:/
+    endtry
+    assert_equal(['r0', 'r1', 'r10'], fl->mapnew((_, F) => F()))
+  END
+  v9.CheckScriptSuccess(lines)
 enddef
 
 def Test_while_loop_in_script()
