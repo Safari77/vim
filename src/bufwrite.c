@@ -1949,6 +1949,7 @@ buf_write(
 		char_u	*dirp;
 		char_u	*p;
 		char_u	*rootname;
+		char_u        dirbuf[MAXPATHL];
 
 		// Make a backup by replacing the original file.
 
