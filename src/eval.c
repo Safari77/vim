@@ -84,7 +84,10 @@ num_modulus(varnumber_T n1, varnumber_T n2, int *failed)
 	if (failed != NULL)
 	    *failed = TRUE;
     }
-    return (n2 == 0) ? 0 : (n1 % n2);
+    // VARNUM_MIN % -1 would cause an FPE, the result is always zero
+    if (n2 == 0 || n2 == -1)
+	return 0;
+    return n1 % n2;
 }
 
 /*
@@ -2690,10 +2693,11 @@ tv_op_list(typval_T *tv1, typval_T *tv2, char_u *op)
     }
     // Check the type of all the items first, the List must not be changed
     // when one of them has the wrong type.  The error has been given then.
-    else if (tv1->vval.v_list->lv_type == NULL
-	    || check_typval_arg_type(tv1->vval.v_list->lv_type, tv2,
+    else if ((tv1->vval.v_list->lv_type == NULL
+		|| check_typval_arg_type(tv1->vval.v_list->lv_type, tv2,
 							      NULL, 0) == OK)
-	list_extend(tv1->vval.v_list, tv2->vval.v_list, NULL);
+	    && list_extend(tv1->vval.v_list, tv2->vval.v_list, NULL) == FAIL)
+	return FAIL;
 
     return OK;
 }
